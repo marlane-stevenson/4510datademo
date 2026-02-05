@@ -1,6 +1,68 @@
 import pandas as pd
 import os
 import sys
+import math
+import matplotlib
+matplotlib.use('Agg')
+import matplotlib.pyplot as plt
+
+def calculate_leading_digits(series):
+    """
+    Calculates the distribution of the leading digits (1-9) for a given series.
+    """
+    # Filter for non-zero, numeric values. Take absolute value.
+    clean_series = series.dropna()
+    clean_series = clean_series[clean_series != 0]
+
+    if len(clean_series) == 0:
+        return {}
+
+    def get_first_digit(x):
+        try:
+            s = str(abs(x))
+            for char in s:
+                if char in '123456789':
+                    return int(char)
+        except:
+            return None
+        return None
+
+    leading_digits = clean_series.apply(get_first_digit).dropna()
+
+    counts = leading_digits.value_counts().sort_index()
+    total_count = len(leading_digits)
+
+    distribution = {}
+    for digit in range(1, 10):
+        count = counts.get(digit, 0)
+        percentage = (count / total_count) * 100 if total_count > 0 else 0
+        distribution[digit] = percentage
+
+    return distribution
+
+def plot_benford(observed_dist, column_name, output_dir):
+    """
+    Plots the observed distribution vs Benford's Law expected distribution.
+    """
+    digits = list(range(1, 10))
+    expected_dist = [math.log10(1 + 1/d) * 100 for d in digits]
+    observed_values = [observed_dist.get(d, 0) for d in digits]
+
+    plt.figure(figsize=(10, 6))
+    plt.bar(digits, observed_values, label='Observed', alpha=0.7, color='skyblue')
+    plt.plot(digits, expected_dist, label="Benford's Law", color='red', marker='o', linewidth=2)
+
+    plt.title(f"Benford's Law Analysis - {column_name}")
+    plt.xlabel("Leading Digit")
+    plt.ylabel("Frequency (%)")
+    plt.xticks(digits)
+    plt.legend()
+    plt.grid(axis='y', linestyle='--', alpha=0.7)
+
+    output_path = os.path.join(output_dir, f"benford_{column_name}.png")
+    plt.savefig(output_path)
+    plt.close()
+    print(f"Benford chart saved to {output_path}")
 
 def analyze_gl(input_file='je_samples.xlsx', output_dir='output'):
     print(f"Analyzing {input_file}...")
@@ -20,6 +82,10 @@ def analyze_gl(input_file='je_samples.xlsx', output_dir='output'):
     # 'Debit' has '.' which needs to be 0
     if 'Debit' in df.columns:
         df['Debit'] = pd.to_numeric(df['Debit'], errors='coerce').fillna(0)
+
+    # 'Credit' might have NaNs
+    if 'Credit' in df.columns:
+        df['Credit'] = pd.to_numeric(df['Credit'], errors='coerce').fillna(0)
 
     # Ensure EffectiveDate is datetime
     if 'EffectiveDate' in df.columns:
@@ -49,6 +115,19 @@ def analyze_gl(input_file='je_samples.xlsx', output_dir='output'):
     # Create output directory
     os.makedirs(output_dir, exist_ok=True)
 
+    # Benford's Analysis
+    benford_columns = ['Debit', 'Credit']
+    benford_results = {}
+
+    for col in benford_columns:
+        if col in df.columns:
+            dist = calculate_leading_digits(df[col])
+            if dist:
+                plot_benford(dist, col, output_dir)
+                benford_results[col] = True
+            else:
+                 benford_results[col] = False
+
     # Generate Markdown Report
     report_path = os.path.join(output_dir, 'report.md')
     with open(report_path, 'w') as f:
@@ -68,6 +147,14 @@ def analyze_gl(input_file='je_samples.xlsx', output_dir='output'):
                 f.write(bu_summary.to_markdown(index=False))
             except ImportError:
                  f.write(bu_summary.to_string(index=False))
+
+        f.write("\n## Benford's Law Analysis\n\n")
+        f.write("Benford's Law states that the leading digit `d` (d ∈ {1, ..., 9}) occurs with probability `P(d) = log10(1 + 1/d)`. Deviations from this distribution *may* indicate anomalies, though legitimate business reasons often exist.\n\n")
+
+        for col in benford_columns:
+            if benford_results.get(col):
+                f.write(f"### {col} Analysis\n\n")
+                f.write(f"![Benford's Law Analysis - {col}](benford_{col}.png)\n\n")
 
     print(f"Report generated at {report_path}")
 
